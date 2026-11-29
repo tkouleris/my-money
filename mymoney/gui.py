@@ -16,7 +16,7 @@ import matplotlib.ticker  # noqa: E402
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
-from . import database, i18n, theme  # noqa: E402
+from . import database, export, i18n, theme  # noqa: E402
 from .categories import Categorizer, tx_key  # noqa: E402
 from .i18n import bank_key, bank_label, fmt_money, known_banks, month_name, t  # noqa: E402
 from .loader import SUPPORTED_SUFFIXES, detect_bank, parse_amount, parse_date, split_transfers  # noqa: E402
@@ -91,8 +91,10 @@ class ChartPanel(ttk.Frame):
             self.canvas.draw_idle()
 
 
-def make_tree(master, columns, widths, anchors=None):
-    """Πίνακας με στήλες· columns είναι κλειδιά μετάφρασης (col.*)."""
+def make_tree(master, columns, widths, anchors=None, title=""):
+    """Πίνακας με στήλες· columns είναι κλειδιά μετάφρασης (col.*).
+
+    Το δεξί κλικ προσφέρει εξαγωγή σε Excel· το title γίνεται όνομα φύλλου και αρχείου."""
     frame = ttk.Frame(master)
     tree = ttk.Treeview(frame, columns=list(columns), show="headings")
     for i, (col, width) in enumerate(zip(columns, widths)):
@@ -106,7 +108,41 @@ def make_tree(master, columns, widths, anchors=None):
     tree.tag_configure("income", foreground=colors().income)
     tree.tag_configure("expense", foreground=colors().text)
     tree.tag_configure("total", font=theme.font(9, "bold"))
+    tree.export_title = title
+    tree.bind("<Button-3>", lambda event: popup_export_menu(tree, event))
     return frame, tree
+
+
+def popup_export_menu(tree: ttk.Treeview, event, menu: tk.Menu | None = None):
+    """Μενού δεξιού κλικ με την εξαγωγή του πίνακα· menu είναι ένα έτοιμο μενού
+    στο οποίο προστίθεται η εξαγωγή στο τέλος."""
+    if menu is None:
+        menu = tk.Menu(tree, tearoff=False)
+    menu.add_command(label=t("export.menu"), command=lambda: export_tree(tree))
+    menu.tk_popup(event.x_root, event.y_root)
+
+
+def export_tree(tree: ttk.Treeview):
+    """Αποθηκεύει όλες τις γραμμές του πίνακα, όπως φαίνονται, σε αρχείο .xlsx."""
+    parent = tree.winfo_toplevel()
+    title = tree.export_title or "MyMoney"
+    path = filedialog.asksaveasfilename(
+        parent=parent, title=t("export.title"), defaultextension=".xlsx",
+        filetypes=[(t("export.filetype"), "*.xlsx")],
+        initialfile=export.sheet_title(title) + ".xlsx",
+    )
+    if not path:
+        return
+    columns = tree["columns"]
+    headings = [tree.heading(col, "text") for col in columns]
+    rows = []
+    for iid in tree.get_children():
+        values = list(tree.item(iid, "values")) + [""] * len(columns)
+        rows.append((values[:len(columns)], "total" in tree.item(iid, "tags")))
+    try:
+        export.write_xlsx(Path(path), title, headings, rows)
+    except OSError as error:
+        messagebox.showerror(t("export.title"), t("export.error", error=error), parent=parent)
 
 
 def run_modal(dialog: tk.Toplevel):
@@ -426,7 +462,7 @@ class DeletedDialog(tk.Toplevel):
         ttk.Label(buttons, text=t("deleted.hint"), foreground=colors().text_muted).pack(side="left", padx=12)
         frame, self.tree = make_tree(
             body, ["col.date", "col.bank", "col.description", "col.amount", "col.deleted_at"],
-            [100, 130, 330, 110, 130], anchors={3: "e"},
+            [100, 130, 330, 110, 130], anchors={3: "e"}, title=t("deleted.title"),
         )
         frame.pack(fill="both", expand=True)
         self.bind("<Escape>", lambda _: self.destroy())
@@ -507,7 +543,7 @@ class ImportsDialog(tk.Toplevel):
         ttk.Button(buttons, text=t("imports.delete"), command=self._delete).pack(side="left")
         frame, self.tree = make_tree(
             body, ["col.file", "col.bank", "col.period", "col.imported_at", "col.transactions"],
-            [280, 140, 170, 120, 80], anchors={4: "e"},
+            [280, 140, 170, 120, 80], anchors={4: "e"}, title=t("imports.title"),
         )
         frame.pack(fill="both", expand=True)
         self.bind("<Escape>", lambda _: self.destroy())
@@ -572,7 +608,8 @@ class CategoriesDialog(tk.Toplevel):
         ttk.Button(buttons, text=t("categories.down"), width=3, command=lambda: self._move(1)).pack(side="right")
         ttk.Button(buttons, text=t("categories.up"), width=3,
                    command=lambda: self._move(-1)).pack(side="right", padx=6)
-        frame, self.tree = make_tree(left, ["col.category", "col.keywords"], [220, 70], anchors={1: "e"})
+        frame, self.tree = make_tree(left, ["col.category", "col.keywords"], [220, 70], anchors={1: "e"},
+                                     title=t("categories.title"))
         self.tree.configure(selectmode="browse")
         frame.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
@@ -793,6 +830,8 @@ class MyMoneyApp(tk.Tk):
         ttk.Button(actions, text=t("toolbar.imports"), command=self._open_imports).pack(side="left", padx=6)
         ttk.Button(actions, text=t("toolbar.reload"), command=self.reload).pack(side="left")
         ttk.Button(actions, text=t("toolbar.categories"), command=self._open_categories).pack(side="left", padx=6)
+        self.export_button = ttk.Button(actions, text=t("toolbar.export"), command=self._export_current)
+        self.export_button.pack(side="left")
 
     def _build_statusbar(self):
         bar = ttk.Frame(self, padding=(12, 0, 12, 10))
@@ -828,6 +867,7 @@ class MyMoneyApp(tk.Tk):
             tab, ["col.year", "col.income", "col.expenses", "col.net", "col.avg_monthly",
                   "col.months", "col.transactions"],
             [100, 140, 140, 140, 150, 70, 90], anchors={i: "e" for i in range(1, 7)},
+            title=t("tab.years"),
         )
         frame.configure(height=150)
         frame.pack_propagate(False)
@@ -840,7 +880,7 @@ class MyMoneyApp(tk.Tk):
         self.month_chart.pack(fill="both", expand=True)
         frame, self.month_tree = make_tree(
             tab, ["col.month", "col.income", "col.expenses", "col.net"], [150, 150, 150, 150],
-            anchors={1: "e", 2: "e", 3: "e"},
+            anchors={1: "e", 2: "e", 3: "e"}, title=t("tab.months"),
         )
         frame.configure(height=170)
         frame.pack_propagate(False)
@@ -854,6 +894,7 @@ class MyMoneyApp(tk.Tk):
         frame, self.bank_tree = make_tree(
             tab, ["col.bank", "col.income", "col.expenses", "col.net", "col.balance", "col.transactions"],
             [180, 130, 130, 130, 130, 80], anchors={1: "e", 2: "e", 3: "e", 4: "e", 5: "e"},
+            title=t("tab.banks"),
         )
         frame.configure(height=150)
         frame.pack_propagate(False)
@@ -871,7 +912,7 @@ class MyMoneyApp(tk.Tk):
         self.cat_chart = ChartPanel(paned)
         frame, self.cat_tree = make_tree(
             paned, ["col.category", "col.amount", "%", "col.count"], [160, 95, 55, 55],
-            anchors={1: "e", 2: "e", 3: "e"},
+            anchors={1: "e", 2: "e", 3: "e"}, title=t("tab.categories"),
         )
         self.cat_tree.bind("<Double-1>", self._on_category_open)
         paned.add(self.cat_chart, weight=3)
@@ -890,6 +931,7 @@ class MyMoneyApp(tk.Tk):
         frame, self.merchant_tree = make_tree(
             tab, ["col.description", "col.category", "col.total", "col.count", "col.average"],
             [320, 200, 120, 70, 120], anchors={2: "e", 3: "e", 4: "e"},
+            title=t("tab.merchants"),
         )
         frame.pack(fill="both", expand=True)
         self.merchant_tree.bind("<Double-1>", self._on_merchant_edit)
@@ -915,6 +957,7 @@ class MyMoneyApp(tk.Tk):
         frame, self.tx_tree = make_tree(
             tab, ["col.date", "col.bank", "col.description", "col.category", "col.amount", "col.balance"],
             [100, 120, 320, 190, 110, 120], anchors={4: "e", 5: "e"},
+            title=t("tab.transactions"),
         )
         frame.pack(fill="both", expand=True)
 
@@ -940,11 +983,23 @@ class MyMoneyApp(tk.Tk):
         self.tx_menu.add_separator()
         self.tx_menu.add_command(label=t("tx.add"), command=self._add_entry)
         self.tx_menu.add_command(label=t("tx.delete"), command=self._delete_selected)
+        self.tx_menu.add_separator()
+        self.tx_menu.add_command(label=t("export.menu"), command=lambda: export_tree(self.tx_tree))
         self.tx_tree.bind("<Double-1>", lambda _: self._edit_selected())
         self.tx_tree.bind("<Button-3>", self._on_tx_right_click)
         self.tx_tree.bind("<Control-KeyPress>", self._on_tx_ctrl_key)
         self.tx_tree.bind("<F2>", lambda _: self._edit_description())
         self.tx_tree.bind("<Delete>", lambda _: self._delete_selected())
+
+        # Ο πίνακας κάθε καρτέλας, για το κουμπί εξαγωγής· τα ημερήσια έξοδα δεν έχουν πίνακα.
+        self.tab_trees = {}
+        for tree in (self.year_tree, self.month_tree, self.bank_tree, self.cat_tree,
+                     self.merchant_tree, self.tx_tree):
+            tab = tree
+            while tab.master is not nb:
+                tab = tab.master
+            self.tab_trees[str(tab)] = tree
+        nb.bind("<<NotebookTabChanged>>", lambda _: self._update_export_button())
 
     # ---------- γλώσσα και θέμα ----------
 
@@ -1267,6 +1322,19 @@ class MyMoneyApp(tk.Tk):
             self.tx_tree.selection_set(row)
         if self.tx_tree.selection():
             self.tx_menu.tk_popup(event.x_root, event.y_root)
+        else:
+            popup_export_menu(self.tx_tree, event)
+
+    def _current_tab_tree(self) -> ttk.Treeview | None:
+        return self.tab_trees.get(self.notebook.select())
+
+    def _update_export_button(self):
+        self.export_button.configure(state="normal" if self._current_tab_tree() else "disabled")
+
+    def _export_current(self):
+        tree = self._current_tab_tree()
+        if tree is not None:
+            export_tree(tree)
 
     def _assign_dialog(self, txs, whole_description=False):
         if not txs:

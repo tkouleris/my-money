@@ -18,6 +18,7 @@ Everything runs locally. Your bank data never leaves your computer.
 - Transfers between your own banks are detected and left out of the combined total, so they are not counted twice
 - Bank exports, categories and your changes are stored in a local SQLite database, and an import can be undone
 - Overlapping exports of the same bank are de-duplicated
+- Any list can be exported to an Excel (`.xlsx`) file
 - A plain-text report for the terminal
 - Greek (default) and English interface
 - Light (default) and dark theme
@@ -134,6 +135,10 @@ To add a transaction that is not in any bank file (for example a cash payment), 
 
 To delete transactions, select them and press **Delete…** (or the Delete key). Transactions from bank files are only hidden: they stay hidden if you import the same file again, and **Deleted…** lists them so you can restore them. Transactions you added yourself are deleted permanently.
 
+## Exporting to Excel
+
+Every list in the app can be saved as an Excel workbook (`.xlsx`). Right click a list and choose **Export list to Excel…**, or press **⇪ Export to Excel…** in the toolbar to export the list of the open tab. The file holds the rows as the list currently shows them, so the year, month, bank, search and category filters apply. Amounts, percentages and dates are saved as numbers and dates, so they can be summed and sorted in Excel. The lists of the Imports, Deleted and Categories windows can be exported the same way, with a right click.
+
 ## Transfers between banks
 
 When a debit in one bank matches a credit in another bank, the app treats the pair as a transfer. A match needs the same amount, dates no more than 3 days apart, and at least one word in common in the descriptions. In the combined view these pairs are excluded from income and expenses. When you view a single bank they count normally.
@@ -155,6 +160,7 @@ mymoney/categories.py    keyword and manual categorisation
 mymoney/default_categories.py  the categories a new database starts with
 mymoney/stats.py         statistics
 mymoney/gui.py           Tkinter + matplotlib interface
+mymoney/export.py        exporting lists to Excel
 mymoney/i18n.py          Greek/English texts and amount formatting
 mymoney/theme.py         light/dark colours and widget styles
 mymoney/settings.py      reading and writing settings.json
